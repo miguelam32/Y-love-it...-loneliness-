@@ -404,8 +404,9 @@ internal fun Modifier.islandMainGestures(
                                                 pillHeightPx = settings.height * displayMetrics.density
                                             )
                                         ) {
-                                            // The empty middle of the collapsed pill puts every card away (a glyph still expands).
-                                            cb.currentOnIdleDotTap()
+                                            // The middle of the collapsed pill opens the card like the rest of it. It used to put
+                                            // every card away, which left a black pill after a tap that looked like it did nothing.
+                                            cb.currentOnToggle()
                                         } else if (isLandscape && !settings.enableNotchMode && cb.currentNotifications.isEmpty()) {
                                             cb.currentOnIdleDotTap()
                                         } else if (cb.currentNotifications.isNotEmpty()) {

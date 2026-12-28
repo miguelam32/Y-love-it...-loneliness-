@@ -108,6 +108,14 @@ fun IslandCollapsedContent(
                 fill = true
             )
         }
+        if (mode == IslandMode.Hotspot) {
+            HotspotField(
+                color = Color(settings.hotspotColor),
+                // The waves leave from the middle of the phone glyph in the left slot.
+                sourceX = (LEFT_SLOT_PADDING_START_DP + 11).dp,
+                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(50))
+            )
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -378,47 +386,6 @@ private fun HotspotCollapsedRight(notification: IslandNotification?, settings: S
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold
         )
-    } else {
-        HotspotWaves(color = Color(settings.hotspotColor))
-    }
-}
-
-/** Ondas que salen del celular: tres arcos que crecen y se desvanecen, desfasados. */
-@Composable
-private fun HotspotWaves(color: Color, modifier: Modifier = Modifier) {
-    val t by rememberInfiniteTransition(label = "hotspotWaves").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "hotspotWavePhase"
-    )
-    androidx.compose.foundation.Canvas(
-        modifier = modifier
-            .size(width = 18.dp, height = 22.dp)
-            .clip(androidx.compose.ui.graphics.RectangleShape)
-    ) {
-        val maxR = size.width
-        val cy = size.height / 2f
-        val stroke = 1.6.dp.toPx()
-        for (i in 0..2) {
-            val phase = (t + i / 3f) % 1f
-            val r = maxR * (0.2f + 0.8f * phase)
-            drawArc(
-                color = color.copy(alpha = (1f - phase) * 0.95f),
-                startAngle = -45f,
-                sweepAngle = 90f,
-                useCenter = false,
-                topLeft = androidx.compose.ui.geometry.Offset(-r, cy - r),
-                size = androidx.compose.ui.geometry.Size(r * 2f, r * 2f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                    width = stroke,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round
-                )
-            )
-        }
     }
 }
 

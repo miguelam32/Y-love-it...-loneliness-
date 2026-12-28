@@ -30,6 +30,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import com.agupta07505.smartisland.data.LaunchableApp
 import com.agupta07505.smartisland.data.SmartIslandSettings
@@ -531,6 +532,18 @@ fun IslandOverlayView(
         }
 
         SecondaryBubble(settings, layout, secondary, pillExit, switchScaleAnim, cornerLockY, cutoutNotifications, onPageSelected, cb, ui)
+
+        // The line Loved is singing, under the collapsed pill.
+        if (!expanded && !isLandscape && screenOn && !layout.isHiding && !widgetIslandOpen && !FaceIdShell.covering &&
+            notifications.any { it.mode == IslandMode.Music && it.mediaIsPlaying }
+        ) {
+            LyricsUnderPill(
+                maxWidth = screenWidth - 32.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = (settings.height + 5f).dp)
+            )
+        }
         WidgetIslandLayer(
             open = widgetIslandOpen,
             expanded = expanded,

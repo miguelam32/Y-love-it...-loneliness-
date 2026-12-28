@@ -172,7 +172,8 @@ internal fun defaultEstimatedHeightForMode(mode: IslandMode?): Dp {
         IslandMode.IncomingCall, IslandMode.Battery -> 115.dp
         IslandMode.LiveActivity -> 180.dp
         IslandMode.Navigation -> com.agupta07505.smartisland.ui.expanded.NAVIGATION_EXPANDED_HEIGHT
-        IslandMode.DownloadUpload, IslandMode.Hotspot -> 160.dp
+        IslandMode.DownloadUpload -> 160.dp
+        IslandMode.Hotspot -> 225.dp
         IslandMode.Bluetooth, IslandMode.Flashlight, IslandMode.ScreenRecording, IslandMode.AudioRecording,
         IslandMode.Timer, IslandMode.Stopwatch -> 115.dp
         IslandMode.Empty, null -> 135.dp

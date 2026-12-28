@@ -528,6 +528,22 @@ class SmartIslandOverlayService : AccessibilityService() {
             }
         )
         viewModel.setShadeOpen(open)
+        if (open) watchShadeClose()
+    }
+
+    private var shadeWatchJob: kotlinx.coroutines.Job? = null
+
+    /** The window event for the shade closing can be missed, and every card stays hidden until it is seen: look again. */
+    private fun watchShadeClose() {
+        if (shadeWatchJob?.isActive == true) return
+        shadeWatchJob = serviceScope.launch {
+            while (shadeOpen && !destroyed) {
+                kotlinx.coroutines.delay(SHADE_RECHECK_MS)
+                if (!shadeOpen || destroyed) break
+                val locked = (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
+                refreshWindowsNow(locked, schedule = false)
+            }
+        }
     }
 
     private fun shadeTitles(): com.agupta07505.smartisland.util.ShadeTitles {
@@ -1190,6 +1206,9 @@ class SmartIslandOverlayService : AccessibilityService() {
         stopForegroundSafely()
         if (::viewModel.isInitialized) {
             viewModel.collapse()
+            // Off and on again is how a stuck island gets fixed: nothing that hides cards may survive it.
+            shadeOpen = false
+            viewModel.resetHiding()
         }
     }
 
@@ -2243,6 +2262,9 @@ class SmartIslandOverlayService : AccessibilityService() {
     }
 
     companion object {
+        /** While the shade counts as open, how often the windows are read again in case its close was missed. */
+        private const val SHADE_RECHECK_MS = 1_500L
+
         @Volatile
         var isSystemConnected: Boolean = false
             private set

@@ -937,7 +937,7 @@ internal fun clampCardHeightForMode(mode: IslandMode?, height: Dp): Dp = when (m
     IslandMode.LiveActivity -> height.coerceIn(140.dp, 205.dp)
     IslandMode.Navigation -> height.coerceIn(NAVIGATION_EXPANDED_HEIGHT, NAVIGATION_EXPANDED_HEIGHT + 20.dp)
     IslandMode.DownloadUpload -> height.coerceIn(120.dp, 195.dp)
-    IslandMode.Hotspot -> height.coerceIn(120.dp, 195.dp)
+    IslandMode.Hotspot -> height.coerceIn(120.dp, 290.dp)
     IslandMode.Bluetooth -> height.coerceIn(72.dp, 130.dp)
     IslandMode.Flashlight -> height.coerceIn(72.dp, 130.dp)
     IslandMode.ScreenRecording -> height.coerceIn(72.dp, 130.dp)

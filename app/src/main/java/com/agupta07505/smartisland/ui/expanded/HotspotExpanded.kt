@@ -161,6 +161,16 @@ fun HotspotExpanded(
             }
         }
 
+        com.agupta07505.smartisland.ui.HotspotField(
+            color = accentColor,
+            sourceX = 21.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black)
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()

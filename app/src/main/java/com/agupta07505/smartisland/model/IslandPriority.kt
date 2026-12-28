@@ -29,9 +29,10 @@ object IslandPriority {
 
     fun rank(n: IslandNotification): Int =
         when {
-            // Solo para ordenar: el hotspot queda detras de una cancion sonando y delante de una pausada.
-            n.mode == IslandMode.Hotspot -> 31
-            n.mode == IslandMode.Music && !n.mediaIsPlaying -> rank(n.mode) + 2
+            // Solo para ordenar: una cancion pausada cede el sitio a las notificaciones que faltan por ver, y el
+            // hotspot (que puede estar prendido horas) es lo que queda de fondo cuando no hay nada mas.
+            n.mode == IslandMode.Music && !n.mediaIsPlaying -> rank(IslandMode.Notification) + 1
+            n.mode == IslandMode.Hotspot -> rank(IslandMode.Notification) + 2
             else -> rank(n.mode)
         }
 
@@ -48,6 +49,24 @@ object IslandPriority {
         IslandMode.AudioRecording -> n.recordingPaused
         IslandMode.DownloadUpload -> n.transferState == TransferState.PAUSED
         else -> false
+    }
+
+    /**
+     * Cards that stay on the island (portrait) for as long as what they show is really going on: a song that is
+     * playing and the hotspot. No timer and no tap puts them away.
+     */
+    fun staysWhileActive(n: IslandNotification): Boolean =
+        n.mode == IslandMode.Hotspot || (n.mode == IslandMode.Music && n.mediaIsPlaying)
+
+    /**
+     * The cards the static idle timer puts away from [list]; empty when it must not run. A running card keeps every
+     * other card on the island. The hotspot is the exception: it only keeps the unseen notifications, so a paused
+     * song still leaves.
+     */
+    fun idleOutNow(list: List<IslandNotification>): List<IslandNotification> {
+        if (list.any { !canIdleOut(it) && it.mode != IslandMode.Hotspot }) return emptyList()
+        val hotspot = list.any { it.mode == IslandMode.Hotspot }
+        return list.filter { canIdleOut(it) && !(hotspot && it.mode == IslandMode.Notification) }
     }
 
     /**

@@ -29,7 +29,7 @@ class IslandPriorityTest {
         val list = listOf(
             card("note", IslandMode.Notification),
             card("download", IslandMode.DownloadUpload),
-            card("music", IslandMode.Music),
+            card("music", IslandMode.Music).copy(mediaIsPlaying = true),
             card("live", IslandMode.LiveActivity),
             card("nav", IslandMode.Navigation)
         )
@@ -44,14 +44,14 @@ class IslandPriorityTest {
         val list = listOf(
             card("a", IslandMode.Notification),
             card("b", IslandMode.Notification),
-            card("music", IslandMode.Music)
+            card("music", IslandMode.Music).copy(mediaIsPlaying = true)
         )
         assertEquals(listOf("music", "a", "b"), IslandPriority.order(list).map { it.key })
     }
 
     @Test
     fun secondPriorityIsTheSecondCard() {
-        val list = listOf(card("note", IslandMode.Notification), card("music", IslandMode.Music), card("nav", IslandMode.Navigation))
+        val list = listOf(card("note", IslandMode.Notification), card("music", IslandMode.Music).copy(mediaIsPlaying = true), card("nav", IslandMode.Navigation))
         val ordered = IslandPriority.order(list)
         assertEquals("nav", ordered[0].key)
         assertEquals("music", ordered[1].key)
@@ -65,7 +65,7 @@ class IslandPriorityTest {
 
     @Test
     fun aNotificationNeverTakesThePrimaryCutoutFromALiveEvent() {
-        val list = listOf(card("nav", IslandMode.Navigation), card("music", IslandMode.Music), card("note", IslandMode.Notification))
+        val list = listOf(card("nav", IslandMode.Navigation), card("music", IslandMode.Music).copy(mediaIsPlaying = true), card("note", IslandMode.Notification))
         assertEquals(listOf("nav", "music", "note"), IslandPriority.order(list, "note").map { it.key })
     }
 
@@ -87,13 +87,19 @@ class IslandPriorityTest {
 
     @Test
     fun playingMusicOutranksPausedMusic() {
-        val paused = card("paused", IslandMode.Music).copy(mediaIsPlaying = false)
+        val paused = card("paused", IslandMode.Music)
         val playing = card("playing", IslandMode.Music).copy(mediaIsPlaying = true)
         val download = card("download", IslandMode.DownloadUpload)
         assertEquals(
-            listOf("playing", "paused", "download"),
+            listOf("playing", "download", "paused"),
             IslandPriority.order(listOf(paused, download, playing)).map { it.key }
         )
+    }
+
+    @Test
+    fun afterPausingUnseenNotificationsComeFirstAndTheHotspotIsLast() {
+        val list = listOf(card("hotspot", IslandMode.Hotspot), card("paused", IslandMode.Music), card("note", IslandMode.Notification))
+        assertEquals(listOf("note", "paused", "hotspot"), IslandPriority.order(list).map { it.key })
     }
 
     @Test
@@ -112,7 +118,7 @@ class IslandPriorityTest {
             card("old", IslandMode.Notification, 100L),
             card("battery", IslandMode.Battery, 150L),
             card("new", IslandMode.Notification, 300L),
-            card("music", IslandMode.Music, 50L)
+            card("music", IslandMode.Music, 50L).copy(mediaIsPlaying = true)
         )
         // Music (a live event) still leads, and the battery event takes the secondary cutout right behind it.
         assertEquals(listOf("music", "battery", "new", "old"), IslandPriority.order(list).map { it.key })
@@ -124,7 +130,7 @@ class IslandPriorityTest {
             card("note", IslandMode.Notification, 100L),
             card("battery", IslandMode.Battery),
             card("timer", IslandMode.Timer),
-            card("music", IslandMode.Music)
+            card("music", IslandMode.Music).copy(mediaIsPlaying = true)
         )
         assertEquals(listOf("timer", "battery", "music", "note"), IslandPriority.order(list).map { it.key })
     }

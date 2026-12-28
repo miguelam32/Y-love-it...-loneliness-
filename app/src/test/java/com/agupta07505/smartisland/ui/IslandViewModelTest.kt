@@ -43,7 +43,7 @@ class IslandViewModelTest {
     }
 
     @Test
-    fun testMusicPillHidesInForegroundAndReappearsInBackground() = runTest {
+    fun aPlayingSongShowsOverItsOwnAppAndAPausedOneDoesNot() = runTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
@@ -67,19 +67,20 @@ class IslandViewModelTest {
         assertEquals(1, viewModel.visibleNotifications.value.size)
         assertEquals(IslandMode.Music, viewModel.mode.value)
 
-        // User opens Spotify (Spotify in foreground) -> music notification hides from pill
+        // The player itself is on screen: the waves stay
         viewModel.foregroundPackage.value = "com.spotify.music"
-        // runCurrent, not advanceUntilIdle: that would also run the live idle timeout and put the playing card away
         testDispatcher.scheduler.runCurrent()
+        assertEquals(1, viewModel.visibleNotifications.value.size)
 
+        // Paused there: the card has nothing to add to the open app
+        notifRepo.postNotification(musicNotif.copy(mediaIsPlaying = false))
+        testDispatcher.scheduler.runCurrent()
         assertTrue(viewModel.visibleNotifications.value.isEmpty())
         assertEquals(IslandMode.Empty, viewModel.mode.value)
 
-        // User leaves Spotify (Chrome in foreground) -> music notification reappears on pill!
+        // Another app in front: the paused card is back
         viewModel.foregroundPackage.value = "com.android.chrome"
-        // runCurrent, not advanceUntilIdle: that would also run the live idle timeout and put the playing card away
         testDispatcher.scheduler.runCurrent()
-
         assertEquals(1, viewModel.visibleNotifications.value.size)
         assertEquals(IslandMode.Music, viewModel.mode.value)
     }
@@ -528,6 +529,129 @@ class IslandViewModelTest {
         assertEquals(2, viewModel.visibleNotifications.value.size)
     }
 
+    private fun runningTimer() = IslandNotification(
+        key = "timer", packageName = "com.clock", appName = "Clock", title = "Timer", text = "1:00",
+        mode = IslandMode.Timer, timeMillis = 1L
+    )
+
+    private fun hotspot() = IslandNotification(
+        key = "hotspot", packageName = "android", appName = "Hotspot", title = "Hotspot active", text = "Sharing mobile data",
+        mode = IslandMode.Hotspot, timeMillis = 1L
+    )
+
+    private fun newViewModel(repo: SmartIslandNotificationRepository) =
+        IslandViewModel(mockk<SmartIslandSettingsRepository>(relaxed = true), repo)
+
+    private fun IslandViewModel.shownKeys() = visibleNotifications.value.map { it.key }
+
+    @Test
+    fun aPlayingSongAndTheHotspotNeverLeaveByThemselves() = runTest {
+        val repo = SmartIslandNotificationRepository()
+        val viewModel = newViewModel(repo)
+        repo.postNotification(music(playing = true))
+        repo.postNotification(hotspot())
+        testDispatcher.scheduler.runCurrent()
+        testDispatcher.scheduler.advanceTimeBy(600_000L)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(listOf("music", "hotspot"), viewModel.shownKeys())
+    }
+
+    @Test
+    fun closingTheOpenCardWithATapKeepsAPlayingSong() = runTest {
+        val repo = SmartIslandNotificationRepository()
+        val viewModel = newViewModel(repo)
+        repo.postNotification(music(playing = true))
+        testDispatcher.scheduler.runCurrent()
+        viewModel.expand()
+        testDispatcher.scheduler.runCurrent()
+        viewModel.onIdleDotTapped()
+        testDispatcher.scheduler.advanceTimeBy(5_000L)
+        testDispatcher.scheduler.runCurrent()
+        assertFalse(viewModel.expanded.value)
+        assertEquals(listOf("music"), viewModel.shownKeys())
+    }
+
+    @Test
+    fun inLandscapeAPlayingSongCanStillBePutAwayAndIsBackInPortrait() = runTest {
+        val repo = SmartIslandNotificationRepository()
+        val viewModel = newViewModel(repo)
+        viewModel.orientation.value = viewModel.orientation.value.copy(isLandscape = true)
+        repo.postNotification(music(playing = true))
+        testDispatcher.scheduler.runCurrent()
+        testDispatcher.scheduler.advanceTimeBy(11_100L)
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(viewModel.visibleNotifications.value.isEmpty())
+
+        viewModel.orientation.value = viewModel.orientation.value.copy(isLandscape = false)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(listOf("music"), viewModel.shownKeys())
+    }
+
+    @Test
+    fun pausingWithTheHotspotOnShowsUnseenNotificationsAndLetsTheSongGo() = runTest {
+        val repo = SmartIslandNotificationRepository()
+        val viewModel = newViewModel(repo)
+        repo.postNotification(hotspot())
+        repo.postNotification(chat("a"))
+        repo.postNotification(music(playing = true))
+        testDispatcher.scheduler.runCurrent()
+        assertEquals("music", viewModel.shownKeys().first())
+
+        repo.postNotification(music(playing = false))
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(listOf("a", "music", "hotspot"), viewModel.shownKeys())
+        testDispatcher.scheduler.advanceTimeBy(11_100L)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(listOf("a", "hotspot"), viewModel.shownKeys())
+    }
+
+    @Test
+    fun aTapBringsBackAPillHiddenByALongPress() = runTest {
+        val repo = SmartIslandNotificationRepository()
+        val viewModel = newViewModel(repo)
+        repo.postNotification(hotspot())
+        testDispatcher.scheduler.runCurrent()
+        viewModel.togglePillHidden()
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(viewModel.visibleNotifications.value.isEmpty())
+        // The overlay only forwards the tap when this says there is something to bring back.
+        assertTrue(viewModel.hasIdleStoredCards.value)
+
+        viewModel.revealIdleCards()
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(listOf("hotspot"), viewModel.shownKeys())
+    }
+
+    @Test
+    fun pressingPlayBringsBackAHiddenPill() = runTest {
+        val repo = SmartIslandNotificationRepository()
+        val viewModel = newViewModel(repo)
+        repo.postNotification(music(playing = false))
+        testDispatcher.scheduler.runCurrent()
+        viewModel.togglePillHidden()
+        repo.postNotification(music(playing = true))
+        testDispatcher.scheduler.runCurrent()
+        assertFalse(viewModel.pillHidden.value)
+        assertEquals(listOf("music"), viewModel.shownKeys())
+    }
+
+    @Test
+    fun switchingTheIslandOffForgetsEverythingThatHidCards() = runTest {
+        val repo = SmartIslandNotificationRepository()
+        val viewModel = newViewModel(repo)
+        repo.postNotification(chat("a"))
+        repo.postNotification(hotspot())
+        testDispatcher.scheduler.runCurrent()
+        viewModel.togglePillHidden()
+        viewModel.setShadeOpen(true)
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(viewModel.visibleNotifications.value.isEmpty())
+
+        viewModel.resetHiding()
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(listOf("a", "hotspot"), viewModel.shownKeys())
+    }
+
     private fun music(playing: Boolean) = IslandNotification(
         key = "music", packageName = "com.music", appName = "Music", title = "Song", text = "Artist",
         mode = IslandMode.Music, mediaIsPlaying = playing, timeMillis = 1L
@@ -626,7 +750,7 @@ class IslandViewModelTest {
             mode = IslandMode.Navigation, timeMillis = 1L
         )
         notifRepo.postNotification(nav("200 m"))
-        notifRepo.postNotification(music(playing = true))
+        notifRepo.postNotification(runningTimer())
         notifRepo.postNotification(chat("a", "first"))
         testDispatcher.scheduler.runCurrent()
         assertEquals(3, viewModel.visibleNotifications.value.size)
@@ -649,7 +773,7 @@ class IslandViewModelTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
-        notifRepo.postNotification(music(playing = true))
+        notifRepo.postNotification(runningTimer())
         notifRepo.postNotification(chat("a", "first"))
         testDispatcher.scheduler.runCurrent()
 
@@ -668,7 +792,7 @@ class IslandViewModelTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
-        notifRepo.postNotification(music(playing = true))
+        notifRepo.postNotification(runningTimer())
         testDispatcher.scheduler.runCurrent()
 
         viewModel.onIdleDotTapped()
@@ -680,7 +804,7 @@ class IslandViewModelTest {
         testDispatcher.scheduler.runCurrent()
         assertEquals(1, viewModel.visibleNotifications.value.size)
 
-        // The user opened it: a playing (live) card stays as long as he wants.
+        // The user opened it: a running (live) card stays as long as he wants.
         testDispatcher.scheduler.advanceTimeBy(60_000L)
         testDispatcher.scheduler.runCurrent()
         assertEquals(1, viewModel.visibleNotifications.value.size)
@@ -691,7 +815,7 @@ class IslandViewModelTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
-        notifRepo.postNotification(music(playing = true))
+        notifRepo.postNotification(runningTimer())
         testDispatcher.scheduler.runCurrent()
         assertEquals(1, viewModel.visibleNotifications.value.size)
 
@@ -915,7 +1039,7 @@ class IslandViewModelTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
-        notifRepo.postNotification(music(playing = true))
+        notifRepo.postNotification(runningTimer())
         testDispatcher.scheduler.runCurrent()
         viewModel.expand()
         testDispatcher.scheduler.runCurrent()
@@ -933,7 +1057,7 @@ class IslandViewModelTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
-        notifRepo.postNotification(music(playing = true))
+        notifRepo.postNotification(runningTimer())
         testDispatcher.scheduler.runCurrent()
         viewModel.expand()
         testDispatcher.scheduler.runCurrent()
@@ -972,7 +1096,7 @@ class IslandViewModelTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
-        notifRepo.postNotification(music(playing = true))
+        notifRepo.postNotification(runningTimer())
         testDispatcher.scheduler.runCurrent()
         viewModel.expand()
         testDispatcher.scheduler.runCurrent()
@@ -994,7 +1118,7 @@ class IslandViewModelTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
-        notifRepo.postNotification(music(playing = true))
+        notifRepo.postNotification(runningTimer())
         testDispatcher.scheduler.runCurrent()
 
         viewModel.onIdleDotTapped()
@@ -1009,7 +1133,7 @@ class IslandViewModelTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
-        notifRepo.postNotification(music(playing = true))
+        notifRepo.postNotification(runningTimer())
         testDispatcher.scheduler.runCurrent()
         viewModel.onIdleDotTapped()
         testDispatcher.scheduler.advanceTimeBy(3_000L)
@@ -1030,7 +1154,7 @@ class IslandViewModelTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
-        notifRepo.postNotification(music(playing = true))
+        notifRepo.postNotification(runningTimer())
         testDispatcher.scheduler.runCurrent()
         viewModel.onIdleDotTapped()
         testDispatcher.scheduler.advanceTimeBy(3_000L)

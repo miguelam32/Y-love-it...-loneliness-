@@ -132,12 +132,20 @@ class IslandViewModel(
 
     private val idleHidden = MutableStateFlow<Set<IdleToken>>(emptySet())
 
-    /** True while the idle timeout has put cards away that a tap on the idle cutout can bring back. */
+    private val _pillHidden = MutableStateFlow(false)
+    val pillHidden: StateFlow<Boolean> = _pillHidden
+
+    /**
+     * True while a tap on the idle cutout can bring something back: cards the idle timeout has put away, or a pill
+     * hidden by a long press (even with no card waiting, so the next one is not swallowed).
+     */
     val hasIdleStoredCards: StateFlow<Boolean> = combine(
         baseVisible,
-        idleHidden
-    ) { list, hidden ->
-        hidden.isNotEmpty() && list.any { it.awayToken() in hidden }
+        idleHidden,
+        _pillHidden,
+        orientation
+    ) { list, hidden, pillHidden, state ->
+        pillHidden || (hidden.isNotEmpty() && list.any { it.awayToken() in hidden && !staysNow(it, state) })
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -170,6 +178,20 @@ class IslandViewModel(
             .mapTo(HashSet()) { it.key }
         if (brought.isNotEmpty()) userRevealedLive.update { it + brought }
         idleHidden.value = emptySet()
+        // A long press may have hidden the pill: reaching for the island always brings it back.
+        setPillHidden(false)
+    }
+
+    /**
+     * Forgets everything that only hides cards (long press, idle timers, a shade that looked open). Used when the
+     * island is switched off, so switching it on again always starts clean.
+     */
+    fun resetHiding() {
+        setPillHidden(false)
+        idleHidden.value = emptySet()
+        userRevealedLive.value = emptySet()
+        _idleClosedByTap.value = false
+        setShadeOpen(false)
     }
 
     /**
@@ -226,6 +248,11 @@ class IslandViewModel(
 
     private fun putAwayAllWithLead() {
         val wasExpanded = expanded.value
+        // A playing song or the hotspot stays: only close the card. Anything put away now would sit behind it, out of reach.
+        if (visibleNotifications.value.any { staysNow(it) }) {
+            if (wasExpanded) collapse()
+            return
+        }
         // Putting every card away with a tap on the cutout is a tap to close: "off after tap to close" holds the widgets off from here.
         _idleClosedByTap.value = true
         val plan = com.agupta07505.smartisland.model.IdleCloseSequence.plan(openingSpeed())
@@ -307,12 +334,10 @@ class IslandViewModel(
         }
     }
 
-    private val _pillHidden = MutableStateFlow(false)
-    val pillHidden: StateFlow<Boolean> = _pillHidden
-
     fun setPillHidden(hidden: Boolean) {
         if (_pillHidden.value == hidden) return
         _pillHidden.value = hidden
+        com.agupta07505.smartisland.util.AppLogRecorder.i(TAG, "pill hidden=$hidden")
         // Hiding while a non-call card is open would leave an expanded island with nothing in it.
         if (hidden && expanded.value && visibleNotifications.value.none { it.mode == IslandMode.IncomingCall }) {
             collapse()
@@ -421,15 +446,16 @@ class IslandViewModel(
         baseVisible,
         idleHidden,
         _pillHidden,
-        shadeOpen
-    ) { list, hidden, pillHidden, shade ->
+        shadeOpen,
+        orientation
+    ) { list, hidden, pillHidden, shade, state ->
         // The notification shade is open: no event is shown, only the idle cutout stays (cards wait in the repository).
         if (shade) {
             traceHidden(list, emptyList()) { "notification-shade-open" }
             return@combine emptyList<IslandNotification>()
         }
         val shown = if (hidden.isEmpty()) list
-        else list.filterNot { it.awayToken() in hidden }
+        else list.filterNot { it.awayToken() in hidden && !staysNow(it, state) }
         traceHidden(list, shown) { "idle-timeout-put-away" }
         applyPillHidden(shown, pillHidden).also { visible ->
             traceHidden(shown, visible) { "pill-hidden(landscape or long press: only calls stay)" }
@@ -856,18 +882,24 @@ class IslandViewModel(
                 // media, paused live card): after the timeout the island returns to the idle cutout.
                 combine(visibleNotifications, expanded, isInputActive) { list, isExpanded, inputActive ->
                     if (isExpanded || inputActive || list.isEmpty()) null
-                    else if (list.any { !IslandPriority.canIdleOut(it) }) null
-                    else list.map { it.key }
+                    else IslandPriority.idleOutNow(list).map { it.key }.takeIf { it.isNotEmpty() }
                 }.distinctUntilChanged().collectLatest { keys ->
                     if (keys == null) return@collectLatest
                     // Timeout set to "never": cards stay on the island until the app or the user removes them.
                     if (settings.value.idleTimeoutMs >= SmartIslandSettings.IDLE_TIMEOUT_NEVER_MS) return@collectLatest
                     delay(settings.value.idleTimeoutMs.toLong() + IDLE_TIMER_EXTRA_MS)
-                    val tokens = visibleNotifications.value
-                        .filter { IslandPriority.canIdleOut(it) }
-                        .map { it.idleToken() }
+                    val tokens = IslandPriority.idleOutNow(visibleNotifications.value).map { it.idleToken() }
                     idleHidden.update { it + tokens }
                 }
+            }
+        }
+        viewModelScope.launch {
+            runSuspendCatchingLogged(TAG, "Playback start collector failed") {
+                // Pressing play brings back a pill that a long press had hidden.
+                notifications
+                    .map { list -> list.any { it.mode == IslandMode.Music && it.mediaIsPlaying } }
+                    .distinctUntilChanged()
+                    .collect { playing -> if (playing) setPillHidden(false) }
             }
         }
         viewModelScope.launch {
@@ -1335,6 +1367,8 @@ class IslandViewModel(
      * lists as silent are skipped; live cards (music, timers, calls ...) are always part of the cycle.
      */
     fun switchEvent(forward: Boolean) {
+        // A swipe reaches for the island too: a pill hidden by a long press comes back.
+        setPillHidden(false)
         switchJob?.cancel()
         switchJob = viewModelScope.launch {
             runSuspendCatchingLogged(TAG, "Event switch failed") {
@@ -1459,8 +1493,12 @@ class IslandViewModel(
     private fun IslandNotification.awayToken() =
         if (IslandPriority.canIdleOut(this)) idleToken() else IdleToken(key, 0L, liveAwayHash(this))
 
+    /** Portrait only: in landscape (videos, games) every card can still be put away. */
+    private fun staysNow(n: IslandNotification, state: OrientationState = orientation.value): Boolean =
+        !state.isLandscape && IslandPriority.staysWhileActive(n)
+
     private fun liveMayTimeOut(n: IslandNotification) =
-        !IslandPriority.canIdleOut(n) && n.mode != IslandMode.IncomingCall &&
+        !IslandPriority.canIdleOut(n) && !staysNow(n) && n.mode != IslandMode.IncomingCall &&
             // Navigation stays until the trip ends or the user puts it away; it never times out by itself.
             n.mode != IslandMode.Navigation &&
             // Portrait: a live activity stays until it ends or the user puts it away (tap on the idle cutout).
@@ -1482,7 +1520,7 @@ class IslandViewModel(
         /**
          * What the island may show: cards whose event switch is on, minus the live cards (music, navigation, timers,
          * recordings, downloads, live activities; not calls) of the app that is already in the foreground, unless
-         * [SmartIslandSettings.showLiveEventsInForeground] is on.
+         * [SmartIslandSettings.showLiveEventsInForeground] is on. A song that is playing shows over its own app too.
          */
         internal fun filterVisible(
             list: List<IslandNotification>,
@@ -1496,7 +1534,7 @@ class IslandViewModel(
                 (locked && event != null && settings.isEventHiddenOnLockScreen(event.id)) ||
                 // The per-app lock-screen rule (calls excepted).
                 (locked && settings.isAppHiddenOnLockScreen(notif.packageName, notif.mode)) ||
-                (!settings.showLiveEventsInForeground &&
+                (!settings.showLiveEventsInForeground && !(notif.mode == IslandMode.Music && notif.mediaIsPlaying) &&
                     com.agupta07505.smartisland.util.ForegroundApp.hidesCard(notif.mode, notif.packageName, foregroundPackage))
         }
         /**
